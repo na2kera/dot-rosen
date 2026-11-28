@@ -1,9 +1,9 @@
 // 画面の地図（src/map）と駅の検索（src/data）の試験。
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
-import { decodeMap, type MapFile, type StationsFile } from "../shared/geo/map-data.ts";
+import { decodeMap, PREF_NAMES, type MapFile, type StationsFile } from "../shared/geo/map-data.ts";
 import { createIndexed } from "../shared/pix/index.ts";
-import { buildStationIndex, normalizeForSearch, searchStations } from "../src/data/station-index.ts";
+import { buildStationIndex, normalizeForSearch, searchStations, stationDetail } from "../src/data/station-index.ts";
 import { originOf, zoomAround, zoomToFit, type Camera } from "../src/map/camera.ts";
 import { hitTest, placeLabels } from "../src/map/hit.ts";
 import { renderStatic } from "../src/map/raster.ts";
@@ -263,9 +263,40 @@ describe("駅の検索", () => {
     expect(searchStations(index, "霞ケ関").length).toBeGreaterThan(0);
   });
 
-  it("同じ名前の別の駅は都県名と路線名で区別できる", () => {
+  it("同じ名前の別の駅は都道府県名と路線名で区別できる", () => {
     const r = searchStations(index, "小川町").filter((h) => h.station.name === "小川町");
     expect(r.length).toBe(2);
     expect(r[0].detail).not.toBe(r[1].detail);
+  });
+
+  it("全国の同名の駅も、都道府県名と路線名で全部区別できる", () => {
+    const byName = new Map<string, string[]>();
+    for (const s of stFile.stations) {
+      if (!index.hasNamesake(s)) continue;
+      const a = byName.get(s.name) ?? [];
+      a.push(stationDetail(index, s));
+      byName.set(s.name, a);
+    }
+    expect(byName.size).toBeGreaterThan(300);
+    for (const [name, details] of byName) expect(new Set(details).size, name).toBe(details.length);
+  });
+
+  it("地図の中心を渡すと、一致の種類が同じものの中は近い順", () => {
+    const matsuyama = { lon: 132.77, lat: 33.84 };
+    const tokyo = { lon: 139.77, lat: 35.68 };
+    // 「大手町」は東京にも松山にもある。近いほうが先頭
+    const first = (c: typeof tokyo) => searchStations(index, "大手町", 30, c)[0].station;
+    expect(first(matsuyama).name).toBe("大手町");
+    expect(PREF_NAMES[first(matsuyama).pref]).toBe("愛媛県");
+    expect(PREF_NAMES[first(tokyo).pref]).toBe("東京都");
+    // 完全一致は、遠くても前方一致・部分一致より先（大阪から「新宿」）
+    const r = searchStations(index, "新宿", 30, { lon: 135.5, lat: 34.69 });
+    expect(r[0].station.name).toBe("新宿");
+    // 部分一致の中は近い順（距離は経度の縮みを考えた平面近似。実装と同じ測り方）
+    const partial = r.filter((h) => h.station.name !== "新宿" && !h.station.name.startsWith("新宿"));
+    const kx = Math.cos((34.69 * Math.PI) / 180);
+    const dists = partial.map((h) => Math.hypot((h.station.lon - 135.5) * kx, h.station.lat - 34.69));
+    expect(partial.length).toBeGreaterThan(1);
+    expect(dists).toEqual([...dists].sort((a, b) => a - b));
   });
 });

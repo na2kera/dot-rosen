@@ -62,7 +62,7 @@ export function StationsStep() {
         focusId={focusId}
         anchorId={insertAfterId}
         engineRef={engine}
-        label="首都圏の駅の地図。駅をタップすると路線に加わります"
+        label="全国の駅の地図。駅をタップすると路線に加わります"
         onStationTap={(id) => {
           if (hint) closeHint();
           void actions.tap(id);

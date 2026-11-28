@@ -95,7 +95,7 @@ describe("GET /r/:id", () => {
     expect(metaContent(html, "og:url")).toBe(`https://dot-rosen.na2kera.com/r/${r.id}?v=${v}`);
     expect(metaContent(html, "og:image")).toBe(`https://dot-rosen.na2kera.com/og/${r.id}.png?v=${v}`);
     expect(metaContent(html, "twitter:image")).toBe(`https://dot-rosen.na2kera.com/og/${r.id}.png?v=${v}`);
-    expect(metaContent(html, "og:description")).toMatch(/^.+ ⇄ .+・3駅。首都圏の実在の駅をつないで、自分だけの路線と電車を作ろう。$/);
+    expect(metaContent(html, "og:description")).toMatch(/^.+ ⇄ .+・3駅。全国の実在の駅をつないで、自分だけの路線と電車を作ろう。$/);
     expect(html).not.toContain("zzzzzz");
     // HTML は / を、ヘッダーを引き継がない新しい GET で取る
     expect(seen).toHaveLength(1);

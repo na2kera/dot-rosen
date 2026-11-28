@@ -25,7 +25,7 @@ export function routeMeta(id: string, route: RouteData, rev: string, lookup: Sta
   const v = revTag(rev);
   return {
     title: `${route.name}｜${APP_NAME}`,
-    description: `${routeSectionLabel(route, lookup)}・${route.stations.length}駅。首都圏の実在の駅をつないで、自分だけの路線と電車を作ろう。`,
+    description: `${routeSectionLabel(route, lookup)}・${route.stations.length}駅。全国の実在の駅をつないで、自分だけの路線と電車を作ろう。`,
     url: `${CANONICAL_ORIGIN}/r/${id}?v=${v}`,
     image: `${CANONICAL_ORIGIN}/og/${id}.png?v=${v}`,
     imageAlt: `${route.name}の路線カード。電車の正面と側面、路線図。`,

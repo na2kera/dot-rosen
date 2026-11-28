@@ -235,7 +235,7 @@ X などのリンクの読み取り役は JavaScript を動かさないので、
 1. 静的ファイルの HTML を `ASSETS` から取る。取り方は `env.ASSETS.fetch(new URL("/", request.url))`（**受け取ったリクエストのヘッダーを引き継がない新しい GET**）。`/index.html` を取ると `/` へ転送され、`If-None-Match` を引き継ぐと 304 で本文が無くなるため。200・HTML・本文があることを確かめ、本文の文字列を手元に持つ。確かめられなければ、受け取ったリクエストをそのまま `ASSETS` に渡した応答を返す。
 2. `id` の形（今の発行の形）を確かめ、合うときだけ D1 から路線を読む（`hidden = 0` のものだけ）。D1 の読み出しは 1.5 秒で打ち切る（QR から開いた人を待たせない）。見つかれば、`<head>` の次の項目を**置き換える**（足さない）。値は必ず属性・本文用にエスケープする（路線名は利用者の入力）。
    - `<title>`、`og:title`、`twitter:title`: `<路線名>｜ドット路線メーカー`
-   - `og:description`、`twitter:description`、`description`: `<区間（今の区間の表記と同じ）>・<駅の数>駅。首都圏の実在の駅をつないで、自分だけの路線と電車を作ろう。`
+   - `og:description`、`twitter:description`、`description`: `<区間（今の区間の表記と同じ）>・<駅の数>駅。全国の実在の駅をつないで、自分だけの路線と電車を作ろう。`
    - `og:url`: `https://dot-rosen.na2kera.com/r/<id>?v=<今の rev の先頭 6 桁>`
    - `og:image`、`twitter:image`: `https://dot-rosen.na2kera.com/og/<id>.png?v=<今の rev の先頭 6 桁>`（リクエストに付いてきた `v` ではなく、サーバーが今持っている rev から作る）
    - `og:image:alt`: `<路線名>の路線カード。電車の正面と側面、路線図。`

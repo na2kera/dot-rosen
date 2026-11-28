@@ -382,7 +382,7 @@ text(GET, getX + 6, VIS_Y, WHITE);
 const lineY = consistY + 64 + 10;
 const LINE_X0 = SAFE + 24;
 const LINE_X1 = CARD_X - 24;
-const CAPTION = "東京・神奈川・埼玉・千葉の ほんものの えきから えらべる";
+const CAPTION = "ぜんこくの ほんものの えきから えらべる";
 centered(CAPTION, (LINE_X0 + LINE_X1) / 2, lineY - 2, INK_WEAK);
 const railY = lineY + 26;
 fillRect(image, LINE_X0, railY - 2, LINE_X1 - LINE_X0, 5, ORANGE);

@@ -16,6 +16,14 @@ export type CameraLimits = {
   readonly maxZ: number;
 };
 
+/** 世界座標の範囲 */
+export type Box = { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+
+/** 範囲全体が画面に入る拡大度（少し余白を残す） */
+export function zoomToFit(box: Box, vp: Viewport): number {
+  return Math.min(vp.w / (box.maxX - box.minX), vp.h / (box.maxY - box.minY)) * 0.92;
+}
+
 /** 画面（地図の部分）の大きさを地図のドットで表したもの */
 export type Viewport = { readonly w: number; readonly h: number };
 

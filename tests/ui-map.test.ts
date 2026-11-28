@@ -4,14 +4,25 @@ import { describe, expect, it } from "vitest";
 import { decodeMap, type MapFile, type StationsFile } from "../shared/geo/map-data.ts";
 import { createIndexed } from "../shared/pix/index.ts";
 import { buildStationIndex, normalizeForSearch, searchStations } from "../src/data/station-index.ts";
-import { originOf, zoomAround, type Camera } from "../src/map/camera.ts";
+import { originOf, zoomAround, zoomToFit, type Camera } from "../src/map/camera.ts";
 import { hitTest, placeLabels } from "../src/map/hit.ts";
 import { renderStatic } from "../src/map/raster.ts";
-import { buildWorld, toLat, toWorldX, toWorldY } from "../src/map/world.ts";
+import {
+  buildWorld,
+  maxZoomFor,
+  MIN_STATION_SEP,
+  minStationSep,
+  simplify,
+  stationBounds,
+  toLat,
+  toWorldX,
+  toWorldY,
+} from "../src/map/world.ts";
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../public/data/${p}`, import.meta.url), "utf8")) as T;
 const stFile = read<StationsFile>("stations.json");
-const world = buildWorld(decodeMap(read<MapFile>("map.json")), stFile.stations);
+const mapData = decodeMap(read<MapFile>("map.json"));
+const world = buildWorld(mapData, stFile.stations);
 
 const viewAt = (lon: number, lat: number, z: number, w: number, h: number) => ({
   ox: Math.floor(toWorldX(lon) * z - w / 2),
@@ -59,6 +70,85 @@ describe("地図の描画", () => {
     const set = new Set(img.data);
     expect(set.has(0)).toBe(true);
     expect(set.has(1)).toBe(true);
+  });
+
+  it("陸地を断片に分けて描いても、分けずに描いた絵とドット単位で同じ", () => {
+    const whole = buildWorld(mapData, stFile.stations, { splitLand: false });
+    const pieces = (w: typeof world) => w.lods.reduce((n, l) => n + l.land.length, 0);
+    expect(pieces(world)).toBeGreaterThan(pieces(whole));
+    for (const [lon, lat, z] of [
+      [137.5, 36.5, 14],
+      [139.767, 35.681, 120],
+      [139.65, 35.45, 3000],
+      [139.9, 35.6, 9000],
+      [135.5, 34.69, 1500],
+      [141.35, 43.07, 5000],
+      [127.68, 26.21, 2500],
+      [130.4, 33.59, 400],
+    ]) {
+      const v = viewAt(lon, lat, z, 180, 320);
+      const a = createIndexed(180, 320);
+      const b = createIndexed(180, 320);
+      renderStatic(a, world, v);
+      renderStatic(b, whole, v);
+      expect(Buffer.from(a.data).equals(Buffer.from(b.data)), `${lon},${lat},${z}`).toBe(true);
+    }
+  });
+
+  it("間引きは線分までの距離で測る（折り返した点を消さない）", () => {
+    const out = simplify(Float64Array.from([0, 0, 100, 0, 1, 0]), 0.5);
+    expect(Array.from(out)).toEqual([0, 0, 100, 0, 1, 0]);
+  });
+});
+
+describe("駅の表示の位置", () => {
+  it("どの2駅も MIN_STATION_SEP 以上離れている（元のデータで重なる駅も押し分けられる）", () => {
+    expect(minStationSep(world.stationX, world.stationY)).toBeGreaterThanOrEqual(MIN_STATION_SEP);
+  });
+
+  it("首都圏の駅は動かさない", () => {
+    stFile.stations.forEach((s, i) => {
+      if (![11, 12, 13, 14].includes(s.pref)) return;
+      expect(world.stationX[i], s.name).toBe(toWorldX(s.lon));
+      expect(world.stationY[i], s.name).toBe(toWorldY(s.lat));
+    });
+  });
+
+  it("重なっていた駅は、離したあと 1 ドットの差で区別できるまで拡大できる", () => {
+    const maxZ = maxZoomFor(world);
+    // 首都圏だけだったころ（約 123,500）とほぼ同じ
+    expect(maxZ).toBeGreaterThan(110_000);
+    expect(maxZ).toBeLessThan(140_000);
+    const i = stFile.stations.findIndex((s) => s.name === "人吉");
+    const j = stFile.stations.findIndex((s) => s.name === "人吉温泉");
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(j).toBeGreaterThanOrEqual(0);
+    const d = Math.hypot(world.stationX[i] - world.stationX[j], world.stationY[i] - world.stationY[j]);
+    expect(d * maxZ).toBeGreaterThan(20);
+  });
+
+  it("一番引いたとき、縦長・横長どちらの画面でも全部の駅が入る", () => {
+    const box = stationBounds(world);
+    for (const vp of [
+      { w: 195, h: 422 },
+      { w: 422, h: 195 },
+      { w: 640, h: 480 },
+    ]) {
+      const z = zoomToFit(box, vp);
+      const c: Camera = { cx: (box.minX + box.maxX) / 2, cy: (box.minY + box.maxY) / 2, z };
+      const { ox, oy } = originOf(c, vp);
+      for (let k = 0; k < world.stationX.length; k++) {
+        const x = world.stationX[k] * z - ox;
+        const y = world.stationY[k] * z - oy;
+        expect(x >= 0 && x < vp.w && y >= 0 && y < vp.h, `${vp.w}x${vp.h} ${stFile.stations[k].name}`).toBe(true);
+      }
+    }
+  });
+
+  it("地図を動かせる範囲は、駅のない離島を含む地図データの範囲全体", () => {
+    const box = stationBounds(world);
+    expect(world.bounds.minX).toBeLessThan(box.minX);
+    expect(world.bounds.maxX).toBeGreaterThan(box.maxX);
   });
 });
 

@@ -3,11 +3,11 @@
 // 駅名などの文字だけは画面の解像度で上に重ねる。
 import type { Station } from "../../shared/geo/map-data.ts";
 import { createIndexed, fillRect, type IndexedImage } from "../../shared/pix/index.ts";
-import { clampCamera, fitZ, lerpCamera, originOf, panBy, zoomAround, type Camera, type CameraLimits } from "./camera.ts";
+import { clampCamera, fitZ, lerpCamera, originOf, panBy, zoomAround, zoomToFit, type Box, type Camera, type CameraLimits } from "./camera.ts";
 import * as cfg from "./config.ts";
 import { hitTest, LABEL_SPACE, placeLabels, type LabelCandidate } from "./hit.ts";
 import { MC, renderStatic } from "./raster.ts";
-import { toWorldX, toWorldY, type MapWorld } from "./world.ts";
+import { maxZoomFor, stationBounds, toWorldX, toWorldY, type MapWorld } from "./world.ts";
 
 /** 地図の色（CSS の色。#rrggbb） */
 export type MapTheme = {
@@ -111,6 +111,8 @@ export class MapEngine {
   private readonly lowCtx: CanvasRenderingContext2D;
   private readonly lut = new Uint32Array(256);
   private readonly limits: CameraLimits;
+  /** 全部の駅が入る範囲（世界座標）。引ける限度を決める */
+  private readonly stationBox: Box;
   private cam: Camera;
 
   private dpr = 1;
@@ -158,6 +160,7 @@ export class MapEngine {
     this.ctx = ctx;
     this.lowCtx = lowCtx;
     this.setTheme(theme);
+    this.stationBox = stationBounds(world);
     this.limits = this.computeLimits();
     this.measure();
     this.cam = clampCamera(initial ?? this.initialCamera(), this.limits);
@@ -173,6 +176,29 @@ export class MapEngine {
     });
     this.ro.observe(host);
     this.requestRender();
+    this.warmLods();
+  }
+
+  /**
+   * 間引きの段階ははじめて使うときに作る（world.ts）。拡大・縮小の途中で作って引っかからないよう、
+   * 最初の描画のあと、手が空いているときに1段階ずつ作っておく。
+   */
+  private warmLods(): void {
+    const lods = this.world.lods;
+    let i = 0;
+    const idle = (cb: () => void) => {
+      if (typeof requestIdleCallback === "function") requestIdleCallback(cb, { timeout: 2000 });
+      else setTimeout(cb, 200);
+    };
+    const step = () => {
+      if (this.disposed || i >= lods.length) return;
+      const l = lods[i++];
+      void l.land;
+      void l.rails;
+      void l.rivers;
+      idle(step);
+    };
+    setTimeout(() => idle(step), 500);
   }
 
   dispose(): void {
@@ -265,40 +291,14 @@ export class MapEngine {
   }
 
   private computeLimits(): CameraLimits {
-    const xs = this.world.stationX;
-    const ys = this.world.stationY;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < xs.length; i++) {
-      minX = Math.min(minX, xs[i]);
-      maxX = Math.max(maxX, xs[i]);
-      minY = Math.min(minY, ys[i]);
-      maxY = Math.max(maxY, ys[i]);
-    }
-    // 一番近い駅どうしの間隔（x で並べて近いものだけ比べる）
-    const order = Array.from(xs.keys()).sort((a, b) => xs[a] - xs[b]);
-    let minSep = Infinity;
-    for (let a = 0; a < order.length; a++) {
-      for (let b = a + 1; b < order.length; b++) {
-        const dx = xs[order[b]] - xs[order[a]];
-        if (dx >= minSep) break;
-        const d = Math.hypot(dx, ys[order[b]] - ys[order[a]]);
-        if (d > 0 && d < minSep) minSep = d;
-      }
-    }
-    // 一番近い駅どうしでも区別して押せるまで拡大できるようにする（ドット = px / MAP_DOT_PX）
-    const maxZ = (cfg.DENSE_TARGET_PX / cfg.MAP_DOT_PX) / minSep;
-    return { minX, minY, maxX, maxY, minZ: 1, maxZ };
+    // 動かせる範囲は地図データの範囲全体（駅のない離島にも行けるように）
+    const b = this.world.bounds;
+    return { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY, minZ: 1, maxZ: maxZoomFor(this.world) };
   }
 
-  /** 1都3県の全体が入る拡大度を下限にする（画面の大きさで変わる） */
+  /** 全部の駅（日本全体）が入る拡大度を下限にする（画面の大きさで変わる） */
   private updateMinZ(): void {
-    const l = this.limits as { minZ: number; minX: number; maxX: number; minY: number; maxY: number };
-    const w = l.maxX - l.minX;
-    const h = l.maxY - l.minY;
-    l.minZ = Math.min(this.vw / w, this.vh / h) * 0.92;
+    (this.limits as { minZ: number }).minZ = zoomToFit(this.stationBox, { w: this.vw, h: this.vh });
   }
 
   private initialCamera(): Camera {

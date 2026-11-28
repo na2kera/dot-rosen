@@ -60,15 +60,13 @@ const FINE_NEAR_STATION_M = 1_500;
 const MERGE_DIST_M = 600;
 /** 線路の間引きの許容誤差（メートル） */
 const RAIL_TOL_M = 40;
-/** 陸地の間引きの許容誤差（メートル）と、これより小さい陸地（平方メートル）は捨てる */
+/** 陸地の間引きの許容誤差（メートル）と、これより小さい陸地（平方メートル。間引く前の面積）は捨てる */
 const LAND_FINE = { tolM: 15, minAreaM2: 3_000 };
 const LAND_COARSE = { tolM: 40, minAreaM2: 100_000 };
-/**
- * 間引いた陸地が壊れていたら（点が足りない・向きが変わった・入れ子が変わった）、壊れた場所の近く（LAND_RETRY_RADIUS_M 以内）の
- * 許容誤差を半分にしてやり直す回数。線分の交差は数を出すだけでやり直さない（下の simplifyLand の説明）
- */
+/** 間引いた陸地が壊れていたら、許容誤差を半分にしてやり直す回数と、やり直す範囲（下の simplifyLand の説明） */
 const LAND_RETRIES = 4;
 const LAND_RETRY_RADIUS_M = 2_000;
+const LAND_LOCAL_RETRY_POINTS = 5_000;
 /** どの市区町村にも入らない駅を、最寄りの市区町村に寄せる最大距離（メートル） */
 const PREF_SNAP_M = 3_000;
 
@@ -230,37 +228,55 @@ function buildLand(munis: readonly Muni[]): { rings: Pt[][]; stats: string[] } {
 
 /**
  * 陸地を場所によって細かさを変えて間引き、量子化し、壊れていないか確かめる（壊れた輪は許容誤差を下げてやり直す）。
- * 間引き（ダグラス・ポイカー）でできる線分の交差は、やり直しの対象にしない。全国で 1,500 か所ほどあり、直そうとすると
- * 点が 2.5 倍に増えても収束しなかった。交差でずれるのは許容誤差（15m か 40m）の幅の細い部分だけで、
- * 首都圏だけだったころの地図データにも 74 か所あった。数と場所はレポートに出す。
+ * - 小さい陸地を捨てるかどうかは、間引く前の面積で決める（間引きで面積が少し変わっても、結果が揺れないように）
+ * - 間引きで点が足りなくなった・面積が半分未満になった輪（degenerate）、向きが変わった輪（orientation）、
+ *   入れ子が変わった輪（nesting。原因の輪も含む）は、許容誤差を半分にしてやり直す。点が LAND_LOCAL_RETRY_POINTS より多い
+ *   大きな輪は、問題の場所から LAND_RETRY_RADIUS_M 以内の頂点だけ、それ以外は輪全体。LAND_RETRIES 回で直らなければ失敗させる
+ * - 間引き（ダグラス・ポイカー）でできる線分の交差は、やり直しの対象にしない。直そうとすると点が 2.5 倍に増えても
+ *   収束しなかった。交差でずれるのは許容誤差（15m か 40m）の幅の細い部分だけで、首都圏だけだったころの地図データにもあった。
+ *   数と場所はレポートに出す
  */
-function simplifyLand(raw: Pt[][], fineAt: (p: Pt) => boolean): { rings: Pt[][]; stats: string[] } {
-  // 頂点ごとの許容誤差と、明らかに小さい輪の除外（間引く前の面積で判定）
-  type Item = { ring: Pt[]; tol: Float64Array; anyFine: boolean; out: Pt[] | null; dirty: boolean };
+function simplifyLand(raw: Pt[][], fineAt: (p: Pt) => boolean): { rings: Pt[][]; stats: string[]; crossings: string[] } {
+  type Item = { ring: Pt[]; tol: Float64Array; area: number; out: Pt[] | null; dirty: boolean };
   const items: Item[] = [];
   let droppedEarly = 0;
   for (const ring of raw) {
     const fine = ring.map(fineAt);
     const anyFine = fine.some(Boolean);
-    const minArea = anyFine ? LAND_FINE.minAreaM2 : LAND_COARSE.minAreaM2;
-    if (Math.abs(ringAreaM2(ring)) < minArea) {
+    const area = Math.abs(ringAreaM2(ring));
+    if (area < (anyFine ? LAND_FINE.minAreaM2 : LAND_COARSE.minAreaM2)) {
       droppedEarly++;
       continue;
     }
     const tol = Float64Array.from(fine, (f) => (f ? LAND_FINE.tolM : LAND_COARSE.tolM));
-    items.push({ ring, tol, anyFine, out: null, dirty: true });
+    items.push({ ring, tol, area, out: null, dirty: true });
   }
   const stats: string[] = [`陸地: 間引く前に小さいので捨てた輪 ${droppedEarly} 個、残り ${items.length} 個`];
   const cache = new LandCheckCache();
+  const halve = (it: Item, at: Pt) => {
+    it.dirty = true;
+    if (it.ring.length <= LAND_LOCAL_RETRY_POINTS) {
+      for (let i = 0; i < it.tol.length; i++) it.tol[i] /= 2;
+      return;
+    }
+    const kx = mPerDegLon(at[1]);
+    it.ring.forEach((v, i) => {
+      const dx = (v[0] - at[0]) * kx;
+      const dy = (v[1] - at[1]) * M_PER_DEG_LAT;
+      if (dx * dx + dy * dy <= LAND_RETRY_RADIUS_M ** 2) it.tol[i] /= 2;
+    });
+  };
   for (let attempt = 0; ; attempt++) {
     // 許容誤差が変わった輪だけ間引き直す
-    for (const it of items) {
-      if (!it.dirty) continue;
+    const collapsed: number[] = [];
+    items.forEach((it, k) => {
+      if (!it.dirty) return;
       it.dirty = false;
       const s = simplifyRingTol(it.ring, it.tol);
       const qr = s ? quantizeRing(s, Q) : null;
-      it.out = qr && qr.length >= 3 && Math.abs(ringAreaM2(qr)) >= (it.anyFine ? LAND_FINE.minAreaM2 : LAND_COARSE.minAreaM2) ? qr : null;
-    }
+      it.out = qr && qr.length >= 3 && Math.abs(ringAreaM2(qr)) >= it.area / 2 ? qr : null;
+      if (!it.out) collapsed.push(k);
+    });
     const kept: number[] = [];
     const rings: Pt[][] = [];
     items.forEach((it, k) => {
@@ -274,34 +290,34 @@ function simplifyLand(raw: Pt[][], fineAt: (p: Pt) => boolean): { rings: Pt[][];
       Q,
       { ids: kept, cache },
     );
+    // 間引きで消えた輪も「点が足りない」として扱う
+    const fatal: { item: number; kind: string; at: Pt }[] = [
+      ...items.flatMap((it, k) => (it.out ? [] : [{ item: k, kind: "degenerate", at: it.ring[0] }])),
+      ...problems.filter((p) => p.kind !== "crossing").map((p) => ({ item: kept[p.ring], kind: p.kind, at: p.at })),
+    ];
+    const crossings = problems.filter((p) => p.kind === "crossing");
     const kinds = new Map<string, number>();
-    for (const p of problems) kinds.set(p.kind, (kinds.get(p.kind) ?? 0) + 1);
-    const fatal = problems.filter((p) => p.kind !== "crossing");
-    const crossings = problems.length - fatal.length;
-    const badRings = new Set(fatal.map((p) => p.ring)).size;
+    for (const p of fatal) kinds.set(p.kind, (kinds.get(p.kind) ?? 0) + 1);
     log(
-      `陸地（${attempt + 1} 回目）: 輪 ${rings.length} 個、${rings.reduce((n, r) => n + r.length, 0)} 点、壊れた輪 ${badRings} 個` +
-        (fatal.length ? `（${[...kinds].filter(([k]) => k !== "crossing").map(([k, v]) => `${k}=${v}`).join(", ")}）` : "") +
-        `、線分の交差 ${crossings / 2} か所`,
+      `陸地（${attempt + 1} 回目）: 輪 ${rings.length} 個、${rings.reduce((n, r) => n + r.length, 0)} 点、` +
+        `壊れた輪 ${new Set(fatal.map((p) => p.item)).size} 個` +
+        (fatal.length ? `（${[...kinds].map(([k, v]) => `${k}=${v}`).join(", ")}）` : "") +
+        `、線分の交差 ${crossings.length} か所`,
     );
-    for (const p of fatal.slice(0, 20)) log(`  ${p.kind} 輪${kept[p.ring]}（${items[kept[p.ring]].ring.length} 点） (${p.at[1].toFixed(5)}, ${p.at[0].toFixed(5)})`);
+    for (const p of fatal.slice(0, 20)) log(`  ${p.kind} 輪${p.item}（${items[p.item].ring.length} 点） (${p.at[1].toFixed(5)}, ${p.at[0].toFixed(5)})`);
     lap(`陸地の検査 ${attempt + 1} 回目`);
     if (fatal.length === 0) {
-      stats.push(`陸地: 輪 ${rings.length} 個、${rings.reduce((n, r) => n + r.length, 0)} 点（やり直し ${attempt} 回）。間引きでできた線分の交差 ${crossings / 2} か所（やり直さない）`);
-      return { rings, stats };
+      stats.push(
+        `陸地: 輪 ${rings.length} 個、${rings.reduce((n, r) => n + r.length, 0)} 点（やり直し ${attempt} 回）。` +
+          `間引きでできた線分の交差 ${crossings.length} か所（やり直さない。場所はレポートの最後）`,
+      );
+      const where = crossings.map(
+        (p) => `  (${p.at[1].toFixed(5)}, ${p.at[0].toFixed(5)}) 輪${kept[p.ring]}${p.with === p.ring ? " の中" : ` と 輪${kept[p.with!]}`}`,
+      );
+      return { rings, stats, crossings: where };
     }
-    if (attempt >= LAND_RETRIES) throw new Error(`陸地の間引きで壊れた輪が残りました（${badRings} 個）`);
-    // 壊れた場所の近くの頂点だけ許容誤差を半分にする
-    for (const p of fatal) {
-      const it = items[kept[p.ring]];
-      const kx = mPerDegLon(p.at[1]);
-      it.ring.forEach((v, i) => {
-        const dx = (v[0] - p.at[0]) * kx;
-        const dy = (v[1] - p.at[1]) * M_PER_DEG_LAT;
-        if (dx * dx + dy * dy <= LAND_RETRY_RADIUS_M ** 2) it.tol[i] /= 2;
-      });
-      it.dirty = true;
-    }
+    if (attempt >= LAND_RETRIES) throw new Error(`陸地の間引きで壊れた輪が残りました（${new Set(fatal.map((p) => p.item)).size} 個）`);
+    for (const p of fatal) halve(items[p.item], p.at);
   }
 }
 
@@ -693,6 +709,8 @@ function main(): void {
     log(`  public/data/${f}: ${(b.length / 1024).toFixed(1)} KB（gzip ${(zlib.gzipSync(b, { level: 9 }).length / 1024).toFixed(1)} KB）`);
   }
 
+  // 間引きでできた線分の交差の場所（多いので、画面には出さずレポートにだけ書く）
+  report.push("", `== 陸地の間引きでできた線分の交差: ${land.crossings.length} か所（緯度, 経度）==`, ...land.crossings);
   fs.writeFileSync(path.join(OUT_DEBUG, "stations-report.txt"), report.join("\n") + "\n");
   drawDebug(land.rings, rails, rivers.lines, stations, [...bbox]);
   lap("確認用の画像");

@@ -143,53 +143,69 @@ export function quantizeRing(ring: readonly Pt[], q: number): Pt[] {
   return out;
 }
 
-export type LandProblem = { ring: number; kind: "degenerate" | "orientation" | "crossing" | "nesting"; at: Pt };
+/**
+ * 見つかった問題。ring は rings の番号、at は場所（経度・緯度）。
+ * crossing は交差1か所につき1つで、with は相手の輪（同じ輪のこともある）。
+ */
+export type LandProblem = { ring: number; kind: "degenerate" | "orientation" | "crossing" | "nesting"; at: Pt; with?: number };
 
 /**
  * 間引いた陸地が壊れていないか確かめる。rings[k] は orig[k] を間引いたもの（座標は 1/q 度の格子の上）。
- * - 異なる点が3つ以上あり、面積の符号（向き）が元と同じ
- * - 異なる線分が交差しない（輪の中・輪どうし・外周と穴。端点での接触は数えない）。
- *   ただし、交差する2本がどちらも元の輪の辺そのまま（間引いても丸めても変わっていない）なら、元のデータにある交差なので数えない
- * - 各輪の最初の点で、ほかの輪による回転数が元と同じ（穴が外周の外に出る・外周が穴を飛び越すのを見つける）
- * 交差は場所ごとに全部返す（ほかの種類は輪ごとに1つ）。
+ * - degenerate: 異なる点が3つ未満 / orientation: 面積の符号（向き）が元と違う
+ * - crossing: 異なる線分が交差する（輪の中・輪どうし・外周と穴。端点での接触は数えない）。
+ *   交差する2本がどちらも元の輪の辺そのまま（間引いても丸めても変わっていない）なら、元のデータにある交差なので数えない。
+ *   同じ2本の組は1回だけ数え、at は交点
+ * - nesting: 各輪の最初の点で、ほかの輪による回転数が元と違う（穴が外周の外に出る・外周が穴を飛び越すなど）。
+ *   その点の回転数への寄与が変わった輪（原因の側）も nesting として返す
+ * 交差があっても入れ子は調べる（調べられないのは degenerate と orientation の輪だけ）。
  */
 export function findLandProblems(rings: readonly Pt[][], orig: readonly Pt[][], q: number, opts: LandCheckOptions = {}): LandProblem[] {
   const problems: LandProblem[] = [];
-  const bad = new Set<number>();
-  const report = (ring: number, kind: LandProblem["kind"], at: Pt = rings[ring][0]) => {
-    if (kind !== "crossing" && bad.has(ring)) return;
-    bad.add(ring);
+  const broken = new Set<number>();
+  const once = new Set<string>();
+  const report = (ring: number, kind: Exclude<LandProblem["kind"], "crossing">, at: Pt = rings[ring][0]) => {
+    const key = `${kind}|${ring}`;
+    if (once.has(key)) return;
+    once.add(key);
     problems.push({ ring, kind, at });
   };
   const ids = opts.ids ?? rings.map((_, k) => k);
   const cache = opts.cache ?? new LandCheckCache();
-  /** 元の輪 k の、丸めた頂点 → 番号 */
-  const origIndex = (k: number): Map<number, number> => {
-    let m = cache.vertexIndex.get(ids[k]);
+  /** 元の輪 k の有向辺（丸めた頂点 → 次の頂点。同じ頂点を2回通る輪もあるので複数持つ） */
+  const origEdges = (k: number): Map<number, number[]> => {
+    let m = cache.edges.get(ids[k]);
     if (!m) {
       m = new Map();
       const r = orig[k];
-      for (let i = r.length - 1; i >= 0; i--) m.set(packInt(Math.round(r[i][0] * q), Math.round(r[i][1] * q)), i);
-      cache.vertexIndex.set(ids[k], m);
+      for (let i = 0; i < r.length; i++) {
+        const a = packInt(Math.round(r[i][0] * q), Math.round(r[i][1] * q));
+        const nx = r[(i + 1) % r.length];
+        const b = packInt(Math.round(nx[0] * q), Math.round(nx[1] * q));
+        let list = m.get(a);
+        if (!list) m.set(a, (list = []));
+        list.push(b);
+      }
+      cache.edges.set(ids[k], m);
     }
     return m;
   };
-  /** 間引いた輪 k の辺 a→b が、元の輪の辺そのままか */
-  const isOrigEdge = (k: number, a: Pt, b: Pt): boolean => {
-    const i = origIndex(k).get(packInt(a[0], a[1]));
-    if (i === undefined) return false;
-    const r = orig[k];
-    const nx = r[(i + 1) % r.length];
-    return Math.round(nx[0] * q) === b[0] && Math.round(nx[1] * q) === b[1];
-  };
+  /** 間引いた輪 k の辺 a→b（整数の座標）が、元の輪の辺そのままか */
+  const isOrigEdge = (k: number, a: Pt, b: Pt): boolean => origEdges(k).get(packInt(a[0], a[1]))?.includes(packInt(b[0], b[1])) ?? false;
+
   // 整数の格子に直す（交差の判定を誤差なしで行うため）
   const ints = rings.map((r) => r.map((p) => [Math.round(p[0] * q), Math.round(p[1] * q)] as Pt));
   ints.forEach((r, k) => {
     const distinct = new Set(r.map((p) => `${p[0]},${p[1]}`));
-    if (distinct.size < 3) report(k, "degenerate");
-    else if (Math.sign(ringAreaM2(rings[k])) !== Math.sign(ringAreaM2(orig[k])) || ringAreaM2(rings[k]) === 0) report(k, "orientation");
+    if (distinct.size < 3) {
+      report(k, "degenerate");
+      broken.add(k);
+    } else if (Math.sign(ringAreaM2(rings[k])) !== Math.sign(ringAreaM2(orig[k])) || ringAreaM2(rings[k]) === 0) {
+      report(k, "orientation");
+      broken.add(k);
+    }
   });
-  // 線分の交差（格子に分けて近いものだけ比べる）
+
+  // 線分の交差（格子に分けて近いものだけ比べる。格子をまたぐ組は1回だけ数える）
   const CELL = Math.round(0.02 * q);
   const cells = new Map<string, number[]>();
   ints.forEach((r, k) => {
@@ -211,7 +227,9 @@ export function findLandProblems(rings: readonly Pt[][], orig: readonly Pt[][], 
       }
     }
   });
-  const orient = (a: Pt, b: Pt, c: Pt) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  const cross = (ax: number, ay: number, bx: number, by: number) => ax * by - ay * bx;
+  const orient = (a: Pt, b: Pt, c: Pt) => Math.sign(cross(b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]));
+  const seenPairs = new Set<string>();
   for (const list of cells.values()) {
     for (let s = 0; s < list.length; s += 2) {
       const rk = list[s];
@@ -229,48 +247,64 @@ export function findLandProblems(rings: readonly Pt[][], orig: readonly Pt[][], 
         }
         const c = r2[si];
         const d = r2[(si + 1) % r2.length];
-        if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) {
-          if (isOrigEdge(rk, a, b) && isOrigEdge(sk, c, d)) continue;
-          const at: Pt = [a[0] / q, a[1] / q];
-          report(rk, "crossing", at);
-          report(sk, "crossing", at);
-        }
+        if (!(orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0)) continue;
+        const pair = rk < sk || (rk === sk && ri < si) ? `${rk},${ri}|${sk},${si}` : `${sk},${si}|${rk},${ri}`;
+        if (seenPairs.has(pair)) continue;
+        seenPairs.add(pair);
+        if (isOrigEdge(rk, a, b) && isOrigEdge(sk, c, d)) continue;
+        // 交点（ab 上の位置 t）
+        const tt = cross(c[0] - a[0], c[1] - a[1], d[0] - c[0], d[1] - c[1]) / cross(b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]);
+        problems.push({ ring: rk, with: sk, kind: "crossing", at: [(a[0] + (b[0] - a[0]) * tt) / q, (a[1] + (b[1] - a[1]) * tt) / q] });
       }
     }
   }
+
   // 入れ子の関係（ほかの輪による回転数）
   const boxes = rings.map((r) => bboxOf(r));
   const origBoxes = orig.map((r) => bboxOf(r));
-  const inBox = (b: BBoxT, p: Pt) => p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
-  const windingOthers = (set: readonly Pt[][], bbs: readonly BBoxT[], p: Pt, skip: number) => {
-    let w = 0;
-    for (let k = 0; k < set.length; k++) if (k !== skip && inBox(bbs[k], p)) w += windingNumber([set[k]], p);
+  const inBox = (bb: BBoxT, p: Pt) => p[0] >= bb[0] && p[0] <= bb[2] && p[1] >= bb[1] && p[1] <= bb[3];
+  /** 元の輪 j の、点 p での回転数（重いので覚えておく） */
+  const origWindingOf = (j: number, p: Pt): number => {
+    const key = `${ids[j]}|${p[0]},${p[1]}`;
+    let w = cache.origWinding.get(key);
+    if (w === undefined) {
+      w = inBox(origBoxes[j], p) ? windingNumber([orig[j]], p) : 0;
+      cache.origWinding.set(key, w);
+    }
     return w;
   };
+  const windingOf = (j: number, p: Pt): number => (inBox(boxes[j], p) ? windingNumber([rings[j]], p) : 0);
   rings.forEach((r, k) => {
-    if (bad.has(k)) return;
+    if (broken.has(k)) return;
     // 間引いた輪の最初の点は、元の輪の頂点（を丸めたもの）
     const p = r[0];
-    const key = `${ids[k]}|${p[0]},${p[1]}`;
-    let wo = cache.origWinding.get(key);
-    if (wo === undefined) {
-      wo = windingOthers(orig, origBoxes, nearestVertex(orig[k], p), k);
-      cache.origWinding.set(key, wo);
+    const po = nearestVertex(orig[k], p);
+    let now = 0;
+    let before = 0;
+    const touched: number[] = [];
+    for (let j = 0; j < rings.length; j++) {
+      if (j === k || (!inBox(boxes[j], p) && !inBox(origBoxes[j], po))) continue;
+      touched.push(j);
+      now += windingOf(j, p);
+      before += origWindingOf(j, po);
     }
-    if (windingOthers(rings, boxes, p, k) !== wo) report(k, "nesting");
+    if (now === before) return;
+    report(k, "nesting", p);
+    // 寄与が変わった輪（穴を飛び越した外周など）も直す対象にする
+    for (const j of touched) if (windingOf(j, p) !== origWindingOf(j, po)) report(j, "nesting", p);
   });
   return problems;
 }
 
-/** 整数の座標の組を1つの数にする（|x| < 2^26、|y| < 2^26） */
-const packInt = (x: number, y: number) => (x + 2 ** 26) * 2 ** 27 + (y + 2 ** 26);
+/** 整数の座標の組を1つの数にする（|x|, |y| < 2^25。1/100000 度なら経度・緯度のどこでも入る。結果は 2^52 未満で誤差なし） */
+const packInt = (x: number, y: number) => (x + 2 ** 25) * 2 ** 26 + (y + 2 ** 25);
 
 /**
  * findLandProblems を何度も呼ぶときに使い回す計算結果。元の輪が変わらない間だけ使える。
  * 元の輪での回転数は重い（本州は数百万点）ので、やり直しのたびに計算しないようにする。
  */
 export class LandCheckCache {
-  readonly vertexIndex = new Map<number, Map<number, number>>();
+  readonly edges = new Map<number, Map<number, number[]>>();
   readonly origWinding = new Map<string, number>();
 }
 

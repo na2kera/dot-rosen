@@ -1,6 +1,6 @@
 // 地図の視点（中心と拡大度）と、画面との座標の変換。DOM に依存しない。
 //
-// 中心 (cx, cy) は世界座標（world.ts）。z は 1 度あたりの地図のドット数。
+// 中心 (cx, cy) は世界座標（world.ts）。z は世界座標 1 単位あたりの地図のドット数。
 // 地図のドットは画面上で dotPx（CSS px）の大きさになる。
 import { toWorldX, toWorldY } from "./world.ts";
 

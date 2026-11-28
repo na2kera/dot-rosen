@@ -15,7 +15,7 @@ export const AMBIGUOUS_PX = 8;
 /** 密集した場所を拡大するとき、隣の駅との間をこれだけ空ける（px） */
 export const DENSE_TARGET_PX = 48;
 
-/** 駅名を出し始める拡大度（1度あたりのドット数） */
+/** 駅名を出し始める拡大度（世界座標 1 単位あたりのドット数。world.ts） */
 export const LABEL_MIN_Z = 1400;
 
 /** これより引いているときは、乗り入れ路線が2つ以上の駅だけ名前を出す */

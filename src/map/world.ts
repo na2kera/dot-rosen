@@ -1,16 +1,26 @@
 // 地図データを「世界座標」に直し、描画しやすい形（範囲つきの小分け、拡大度ごとの間引き）にまとめる。
 // DOM にも React にも依存しない（テストから読む）。
 //
-// 世界座標: X = 経度 × KX、Y = −緯度（単位は度）。KX は緯度による横の縮みの補正（首都圏の中ほどで固定）。
-// 画面のドット = 世界座標 × z（z は 1 度あたりのドット数）。
+// 世界座標はメルカトル図法。北緯 REF_LAT（首都圏の中ほど）で「Y = −緯度」と値も傾きも一致するようにそろえてある。
+//   X = 経度 × KX（KX = cos REF_LAT）
+//   Y = −(REF_LAT + KX × (180/π) × (M(緯度) − M(REF_LAT)))、M(φ) = ln tan(π/4 + φ/2)（φ はラジアン）
+// 首都圏（北緯 34.8〜36.4 度）では縦の縮尺の違いは ±1% ほど。北に行くほど大きく描かれる。
+// 画面のドット = 世界座標 × z（z は世界座標 1 単位あたりのドット数。経度 1 度は KX × z ドット）。
 import type { LonLatPath, MapData, Station } from "../../shared/geo/map-data.ts";
 
-export const KX = Math.cos((35.6 * Math.PI) / 180);
+/** 縮尺をそろえる緯度（度） */
+export const REF_LAT = 35.6;
+const RAD = Math.PI / 180;
+export const KX = Math.cos(REF_LAT * RAD);
+/** メルカトルの値（ラジアン）を世界座標の単位に直す係数 */
+const KY = KX / RAD;
+const mercator = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * RAD) / 2));
+const M_REF = mercator(REF_LAT);
 
 export const toWorldX = (lon: number) => lon * KX;
-export const toWorldY = (lat: number) => -lat;
+export const toWorldY = (lat: number) => -(REF_LAT + KY * (mercator(lat) - M_REF));
 export const toLon = (x: number) => x / KX;
-export const toLat = (y: number) => -y;
+export const toLat = (y: number) => (2 * Math.atan(Math.exp((-y - REF_LAT) / KY + M_REF)) - Math.PI / 2) / RAD;
 
 /** 点の列（世界座標 [X0, Y0, X1, Y1, ...]）と、その範囲 */
 export type Shape = {
@@ -128,7 +138,7 @@ function chunk(pts: Float64Array, size: number): Float64Array[] {
   return out;
 }
 
-/** 間引きの段階の z（1 度あたりのドット数）。間引きの許容誤差はその z で 0.5 ドット */
+/** 間引きの段階の z（世界座標 1 単位あたりのドット数）。間引きの許容誤差はその z で 0.5 ドット */
 const LOD_ZS = [150, 400, 1100, 3000, 8000];
 const CHUNK = 48;
 

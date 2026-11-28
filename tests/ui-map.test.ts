@@ -7,15 +7,15 @@ import { buildStationIndex, normalizeForSearch, searchStations } from "../src/da
 import { originOf, zoomAround, type Camera } from "../src/map/camera.ts";
 import { hitTest, placeLabels } from "../src/map/hit.ts";
 import { renderStatic } from "../src/map/raster.ts";
-import { buildWorld, KX } from "../src/map/world.ts";
+import { buildWorld, toLat, toWorldX, toWorldY } from "../src/map/world.ts";
 
 const read = <T>(p: string): T => JSON.parse(fs.readFileSync(new URL(`../public/data/${p}`, import.meta.url), "utf8")) as T;
 const stFile = read<StationsFile>("stations.json");
 const world = buildWorld(decodeMap(read<MapFile>("map.json")), stFile.stations);
 
 const viewAt = (lon: number, lat: number, z: number, w: number, h: number) => ({
-  ox: Math.floor(lon * KX * z - w / 2),
-  oy: Math.floor(-lat * z - h / 2),
+  ox: Math.floor(toWorldX(lon) * z - w / 2),
+  oy: Math.floor(toWorldY(lat) * z - h / 2),
   z,
 });
 
@@ -65,13 +65,43 @@ describe("地図の描画", () => {
 describe("視点", () => {
   it("拡大しても、指の下の地点が動かない", () => {
     const vp = { w: 200, h: 300 };
-    const c: Camera = { cx: 139.7 * KX, cy: -35.68, z: 2000 };
+    const c: Camera = { cx: toWorldX(139.7), cy: toWorldY(35.68), z: 2000 };
+    // 指の下の地点（原点を切り捨てる前の式で求めた世界座標）
+    const finger = { x: c.cx + (30 - vp.w / 2) / c.z, y: c.cy + (40 - vp.h / 2) / c.z };
     const before = { x: (30 + originOf(c, vp).ox) / c.z, y: (40 + originOf(c, vp).oy) / c.z };
     const c2 = zoomAround(c, vp, 5000, 30, 40);
     const after = { x: (30 + originOf(c2, vp).ox) / c2.z, y: (40 + originOf(c2, vp).oy) / c2.z };
-    // 原点を整数にそろえるので、ずれは1ドット未満
-    expect(Math.abs(before.x - after.x) * c2.z).toBeLessThan(1);
-    expect(Math.abs(before.y - after.y) * c2.z).toBeLessThan(1);
+    // 原点を整数にそろえるので、拡大の前後どちらでも、指の下の地点とのずれはその拡大度で1ドット未満
+    expect(Math.abs(before.x - finger.x) * c.z).toBeLessThan(1);
+    expect(Math.abs(before.y - finger.y) * c.z).toBeLessThan(1);
+    expect(Math.abs(after.x - finger.x) * c2.z).toBeLessThan(1);
+    expect(Math.abs(after.y - finger.y) * c2.z).toBeLessThan(1);
+  });
+});
+
+describe("地図の投影（メルカトル）", () => {
+  it("北緯 35.6 度では、前の投影（Y = −緯度）と値も傾きも同じ", () => {
+    expect(toWorldY(35.6)).toBeCloseTo(-35.6, 12);
+    const h = 1e-6;
+    expect((toWorldY(35.6 + h) - toWorldY(35.6 - h)) / (2 * h)).toBeCloseTo(-1, 6);
+  });
+
+  it("首都圏の中では、前の投影との違いが 0.01 度未満", () => {
+    for (let lat = 34.8; lat <= 36.4; lat += 0.1) expect(Math.abs(toWorldY(lat) + lat)).toBeLessThan(0.01);
+  });
+
+  it("緯度に戻すと元の値になる（日本の範囲）", () => {
+    for (let lat = 20; lat <= 46; lat += 0.37) expect(toLat(toWorldY(lat))).toBeCloseTo(lat, 9);
+  });
+
+  it("形が崩れない（縦と横の縮尺が、どの緯度でも同じ）", () => {
+    const h = 1e-6;
+    for (const lat of [24.3, 26.2, 34.7, 35.6, 43.06, 45.4]) {
+      // 経度 1 度の長さは cos(緯度) 倍の距離。世界座標の縦の傾きとの比が cos(緯度) になる
+      const dy = Math.abs(toWorldY(lat + h) - toWorldY(lat - h)) / (2 * h);
+      const dx = toWorldX(1) - toWorldX(0);
+      expect(dx / dy).toBeCloseTo(Math.cos((lat * Math.PI) / 180), 6);
+    }
   });
 });
 

@@ -4,7 +4,7 @@
 
 | コマンド | 内容 |
 |---|---|
-| `pnpm data:build` | `tools/build-stations.ts`。駅データ・地図データを `public/data/` に作り直す |
+| `pnpm data:build` | `tools/build-stations.ts`。駅データ・地図データ（全国）を `public/data/` に作り直す。ヒープを 12GB まで使えるようにして動かす（下の「駅データの作り方」） |
 | `pnpm font:build` | `tools/build-font.ts`。点データのフォントと woff2 を `public/fonts/` に作り直す（駅名の文字を使うので `data:build` の後に実行） |
 | `pnpm sprites:sheet` | `tools/sprites-sheet.ts`。電車のパーツの確認用一覧を `tools/out/sprites/` に出す（拡大ページは `review/`） |
 | `pnpm parts:audit` | `tools/parts-audit.ts`。顔と側面の全パーツで、選択肢を変えても絵がほとんど変わらない組み合わせを `tools/out/sprites/parts-audit.md` と `parts-audit.png` に出す（`sprites:sheet` のあとに実行）|
@@ -36,7 +36,7 @@ DOT_ROSEN_STATE=$S DEV_ADMIN_PASSWORD=dev-admin DEV_PRINTER_TOKEN=dev-printer DE
 
 ```
 data-src/n02/N02-25_GML.zip
-data-src/n03/N03-20250101_08_GML.zip   … 08 09 10 11 12 13 14 19 20 22 の10県
+data-src/n03/N03-20250101_01_GML.zip   … 01〜47 の全都道府県
 data-src/ne/ne_10m_rivers_lake_centerlines.geojson
 data-src/ne/ne_10m_lakes.geojson
 ```
@@ -44,7 +44,7 @@ data-src/ne/ne_10m_lakes.geojson
 ```sh
 mkdir -p data-src/n02 data-src/n03 data-src/ne
 curl -L -o data-src/n02/N02-25_GML.zip https://nlftp.mlit.go.jp/ksj/gml/data/N02/N02-25/N02-25_GML.zip
-for p in 08 09 10 11 12 13 14 19 20 22; do
+for p in $(seq -w 1 47); do
   curl -L -o data-src/n03/N03-20250101_${p}_GML.zip https://nlftp.mlit.go.jp/ksj/gml/data/N03/N03-2025/N03-20250101_${p}_GML.zip
 done
 for f in ne_10m_rivers_lake_centerlines.geojson ne_10m_lakes.geojson; do
@@ -57,7 +57,7 @@ done
 | データ | 使い方 | ライセンス | 配布ページ |
 |---|---|---|---|
 | 国土数値情報 鉄道データ N02 2025年版（国土交通省） | 駅・線路 | CC BY 4.0（2020年以降のデータ） | https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html |
-| 国土数値情報 行政区域データ N03 2025年版（国土交通省） | 都県の判定・陸地 | CC BY 4.0 | https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2025.html |
+| 国土数値情報 行政区域データ N03 2025年版（国土交通省） | 都道府県の判定・陸地 | CC BY 4.0 | https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2025.html |
 | Natural Earth 10m 河川・湖 | 試しただけで使っていない | パブリックドメイン | https://www.naturalearthdata.com/ |
 | DotGothic16 | 画面と印刷の文字 | SIL OFL 1.1（`assets-src/fonts/OFL.txt`） | https://fonts.google.com/specimen/DotGothic16 |
 
@@ -67,15 +67,26 @@ done
 ## 駅データの作り方（build-stations.ts）
 
 - 駅の形状（ホームの線）の長さの中点を代表点にする。
-- 地図の範囲（経度 138.6〜141.0、緯度 34.8〜36.4）の駅を、グループコード（N02_005g）が同じもの、
-  および同じ駅名で代表点が 600m 以内のもの（連鎖）でまとめる。位置はまとめた代表点の平均。
-- 都県は N03 の市区町村ポリゴンで判定し、東京・神奈川・埼玉・千葉だけを残す。どのポリゴンにも入らない駅は
-  3km 以内の最寄りの市区町村に寄せる。
-- 駅の ID は `s` + まとめた中で最小のグループコード。
-- 陸地は、範囲にかかる10県の市区町村ポリゴンから、逆向きに2回出る辺（隣との境界）を消して外周だけを残し、
-  15m の許容誤差で間引く。
+- 全国の駅を、グループコード（N02_005g）が同じもの、および同じ駅名で代表点が 600m 以内のもの（連鎖）でまとめる。
+  位置はまとめた代表点の平均。鉄道の種類（N02_001）は全部使う（路面電車・ケーブルカー・モノレールなども）。
+- 都道府県は N03 の市区町村ポリゴンで判定する。どのポリゴンにも入らない駅は 3km 以内の最寄りの市区町村に寄せる
+  （探す範囲は緯度・経度で別々に求める）。それでも決まらない駅があれば生成を失敗させる。
+- 駅の ID は `s` + まとめた中で最小のグループコード（首都圏だけだったころの ID はすべて残っている。`tests/stations.test.ts`）。
+- 陸地は、全国の市区町村ポリゴンから、逆向きに2回出る辺（隣との境界）を消して外周だけを残す。
+  一度に全部の辺を表に入れると大きすぎるので、県ごとに県内の境界を消してから、県どうしの境界を消す。閉じない輪が出たら失敗させる。
+- 陸地の間引きは場所によって細かさを変える。前の地図の範囲（経度 138.6〜141.0、緯度 34.8〜36.4）と、
+  駅から 1.5km 以内の頂点は 15m（3,000㎡ 未満の陸地は捨てる）、それ以外は 40m（0.1㎢ 未満は捨てる）。
+- 間引いて 1/100000 度に丸めた陸地を確かめる（`tools/lib/land.ts` の `findLandProblems`）。
+  点が足りない・向きが変わった・ほかの輪との入れ子が変わった（穴が外周の外に出たなど）輪があれば、
+  その場所から 2km 以内の頂点の許容誤差を半分にしてやり直す（最大 4 回。それでも残れば失敗させる）。
+  間引きでできる線分の交差（元のデータにもともとある交差は除く）は、数と場所をレポートに出すだけでやり直さない。
+  全国で 1,500 か所ほどあり、直そうとすると点が 2.5 倍に増えても収束しなかったため。ずれるのは許容誤差の幅の細い部分だけで、
+  首都圏だけだったころの地図データにも 74 か所あった。
+- 地図の範囲は、陸地・駅・線路が入る範囲に 0.05 度の余白を足し、外側へ 0.01 度単位に丸めたもの。
 - 線路は端点でつないでから 40m の許容誤差で間引く。
 - 座標は 1/100000 度単位の整数の差分で保存する（`shared/geo/map-data.ts`）。
+- 手元（Apple Silicon の Mac）では 5 分ほどかかり、ヒープを 8GB 近く使う（県どうしの境界を消すところ）。
+  `pnpm data:build` は Node の `--max-old-space-size=12000` を付けて動かす。メモリが 16GB 以上ある機械で動かすこと。
 
 ## 川について
 

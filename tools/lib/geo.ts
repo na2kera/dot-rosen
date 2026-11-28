@@ -3,10 +3,9 @@ export type Pt = [number, number];
 
 const R = 6371008.8;
 const RAD = Math.PI / 180;
-/** 首都圏付近の緯度。間引きなどの平面近似に使う */
-const REF_LAT = 35.6;
 export const M_PER_DEG_LAT = 110_950;
-export const M_PER_DEG_LON = 111_320 * Math.cos(REF_LAT * RAD);
+/** 経度 1 度の長さ（メートル）。間引きなどの平面近似では、その場所の緯度で求める */
+export const mPerDegLon = (lat: number) => 111_320 * Math.cos(lat * RAD);
 
 /** 2点間の距離（メートル。球面） */
 export function distM(a: Pt, b: Pt): number {
@@ -42,9 +41,10 @@ export function lineMidpoint(coords: Pt[]): Pt {
 
 /** 点 p と線分 ab の距離の2乗（平面近似、メートル） */
 function segDist2(p: Pt, a: Pt, b: Pt): number {
-  const px = (p[0] - a[0]) * M_PER_DEG_LON;
+  const kx = mPerDegLon(a[1]);
+  const px = (p[0] - a[0]) * kx;
   const py = (p[1] - a[1]) * M_PER_DEG_LAT;
-  const bx = (b[0] - a[0]) * M_PER_DEG_LON;
+  const bx = (b[0] - a[0]) * kx;
   const by = (b[1] - a[1]) * M_PER_DEG_LAT;
   const l2 = bx * bx + by * by;
   let t = l2 === 0 ? 0 : (px * bx + py * by) / l2;
@@ -93,8 +93,9 @@ export function simplifyRing(ring: Pt[], tolM: number): Pt[] | null {
   // 始点から最も遠い点で2つに分けて、それぞれを間引く
   let far = 0;
   let farD = -1;
+  const kx = mPerDegLon(pts[0][1]);
   for (let i = 1; i < pts.length; i++) {
-    const dx = (pts[i][0] - pts[0][0]) * M_PER_DEG_LON;
+    const dx = (pts[i][0] - pts[0][0]) * kx;
     const dy = (pts[i][1] - pts[0][1]) * M_PER_DEG_LAT;
     const d = dx * dx + dy * dy;
     if (d > farD) {
@@ -108,11 +109,14 @@ export function simplifyRing(ring: Pt[], tolM: number): Pt[] | null {
   return out.length >= 3 ? out : null;
 }
 
-/** 多角形の面積（平方メートル、符号つき。反時計回りが正） */
+/** 多角形の面積（平方メートル、符号つき。反時計回りが正）。経度の縮みは最初の点の緯度で近似する */
 export function ringAreaM2(ring: Pt[]): number {
+  if (ring.length < 3) return 0;
+  const [x0, y0] = ring[0];
+  const kx = mPerDegLon(y0);
   let s = 0;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    s += (ring[j][0] * M_PER_DEG_LON) * (ring[i][1] * M_PER_DEG_LAT) - (ring[i][0] * M_PER_DEG_LON) * (ring[j][1] * M_PER_DEG_LAT);
+    s += (ring[j][0] - x0) * kx * ((ring[i][1] - y0) * M_PER_DEG_LAT) - (ring[i][0] - x0) * kx * ((ring[j][1] - y0) * M_PER_DEG_LAT);
   }
   return s / 2;
 }

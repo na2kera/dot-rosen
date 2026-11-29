@@ -1,9 +1,11 @@
 // ステップ1「駅をえらぶ」
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { LonLat } from "../../data/station-index.ts";
 import { stationNumber } from "../../../shared/route/index.ts";
 import { useApp, useCanUndo, useDraft, useUi } from "../../app/AppContext.tsx";
 import type { MapEngine, MapRoute } from "../../map/engine.ts";
 import { MapView } from "../../map/MapView.tsx";
+import { toLat, toLon } from "../../map/world.ts";
 import { isHintSeen, markHintSeen } from "../../store/device.ts";
 import { Button } from "../../ui/Button.tsx";
 import { colorHex, inkOn } from "../../ui/color.ts";
@@ -22,6 +24,13 @@ export function StationsStep() {
   const engine = useRef<MapEngine | null>(null);
   const actions = useMemo(() => createStationActions(app, engine), [app]);
   const [hint, setHint] = useState(() => !isHintSeen(storage) && draft.stations.length === 0);
+  // 検索シートを開いたときの地図の中心（検索結果を近い順に並べるため）
+  const [searchCenter, setSearchCenter] = useState<LonLat | null>(null);
+  useEffect(() => {
+    if (sheet !== "search") return;
+    const c = engine.current?.getCamera();
+    setSearchCenter(c ? { lon: toLon(c.cx), lat: toLat(c.cy) } : null);
+  }, [sheet]);
 
   const mapRoute = useMemo<MapRoute>(
     () => ({
@@ -53,7 +62,7 @@ export function StationsStep() {
         focusId={focusId}
         anchorId={insertAfterId}
         engineRef={engine}
-        label="首都圏の駅の地図。駅をタップすると路線に加わります"
+        label="全国の駅の地図。駅をタップすると路線に加わります"
         onStationTap={(id) => {
           if (hint) closeHint();
           void actions.tap(id);
@@ -99,6 +108,7 @@ export function StationsStep() {
 
       <SearchSheet
         open={sheet === "search"}
+        center={searchCenter}
         onClose={() => ui.openSheet(null)}
         onPick={(id) => {
           ui.openSheet(null);

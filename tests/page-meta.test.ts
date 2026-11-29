@@ -9,7 +9,7 @@ const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 
 const meta = (name: string): RouteMeta => ({
   title: `${name}｜ドット路線メーカー`,
-  description: `新宿 ⇄ 横浜・5駅。首都圏の実在の駅をつないで、自分だけの路線と電車を作ろう。`,
+  description: `新宿 ⇄ 横浜・5駅。全国の実在の駅をつないで、自分だけの路線と電車を作ろう。`,
   url: "https://dot-rosen.na2kera.com/r/Qk7xZp2LmN9aRt4V?v=9581c4",
   image: "https://dot-rosen.na2kera.com/og/Qk7xZp2LmN9aRt4V.png?v=9581c4",
   imageAlt: `${name}の路線カード。電車の正面と側面、路線図。`,

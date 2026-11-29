@@ -75,7 +75,12 @@ export class FixtureKit {
     stations: StationsFile,
   ) {
     const byId = new Map(stations.stations.map((s) => [s.id, s]));
-    for (const s of stations.stations) if (!this.byName.has(s.name)) this.byName.set(s.name, s.id);
+    // 例の路線は首都圏の駅で書いてあるので、同じ名前の駅があるときは1都3県（埼玉・千葉・東京・神奈川）の駅を選ぶ
+    const kanto = (pref: number) => pref >= 11 && pref <= 14;
+    for (const s of stations.stations) {
+      const cur = this.byName.get(s.name);
+      if (!cur || (!kanto(byId.get(cur)!.pref) && kanto(s.pref))) this.byName.set(s.name, s.id);
+    }
     this.lookup = (id) => byId.get(id);
   }
 

@@ -52,22 +52,30 @@ export function normalizeForSearch(s: string): string {
 
 export type SearchHit = { readonly station: Station; /** 候補に添える説明（路線名、同名なら都県） */ readonly detail: string };
 
+/** 経度・緯度（検索の並べ替えの基準の地点） */
+export type LonLat = { readonly lon: number; readonly lat: number };
+
 /**
  * 駅名の部分一致で探す（漢字・かな。読みがなは無いので駅名の文字だけ）。
- * 前方一致を先に、次に短い名前、乗り入れ路線の多い駅の順。
+ * 一致の種類（完全一致 → 前方一致 → 部分一致）で大きく分け、その中は center に近い順
+ * （center が無いときは、短い名前、乗り入れ路線の多い駅の順）。
  */
-export function searchStations(index: StationIndex, query: string, limit = 30): SearchHit[] {
+export function searchStations(index: StationIndex, query: string, limit = 30, center?: LonLat): SearchHit[] {
   const q = normalizeForSearch(query);
   if (q === "") return [];
-  const hits: { s: Station; rank: number }[] = [];
+  const hits: { s: Station; kind: number; rank: number; dist: number }[] = [];
+  const kx = center ? Math.cos((center.lat * Math.PI) / 180) : 1;
   for (const s of index.stations) {
     const n = normalizeForSearch(s.name);
     const at = n.indexOf(q);
     if (at < 0) continue;
-    const rank = (n === q ? 0 : at === 0 ? 1 : 2) * 1000 + n.length * 10 - Math.min(9, s.lines.length);
-    hits.push({ s, rank });
+    const kind = n === q ? 0 : at === 0 ? 1 : 2;
+    const rank = n.length * 10 - Math.min(9, s.lines.length);
+    // 距離は平面近似で足りる（並べ替えにだけ使う）
+    const dist = center ? Math.hypot((s.lon - center.lon) * kx, s.lat - center.lat) : 0;
+    hits.push({ s, kind, rank, dist });
   }
-  hits.sort((a, b) => a.rank - b.rank || a.s.name.localeCompare(b.s.name, "ja"));
+  hits.sort((a, b) => a.kind - b.kind || a.dist - b.dist || a.rank - b.rank || a.s.name.localeCompare(b.s.name, "ja"));
   return hits.slice(0, limit).map(({ s }) => ({ station: s, detail: stationDetail(index, s) }));
 }
 

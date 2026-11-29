@@ -1,16 +1,22 @@
 // 駅名で探すシート
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../../app/AppContext.tsx";
-import { searchStations } from "../../data/station-index.ts";
+import { searchStations, type LonLat } from "../../data/station-index.ts";
 import { Sheet } from "../../ui/Sheet.tsx";
 
-type Props = { open: boolean; onClose(): void; onPick(id: string): void };
+type Props = {
+  open: boolean;
+  /** 近い順に並べる基準の地点（シートを開いたときの地図の中心） */
+  center: LonLat | null;
+  onClose(): void;
+  onPick(id: string): void;
+};
 
-export function SearchSheet({ open, onClose, onPick }: Props) {
+export function SearchSheet({ open, center, onClose, onPick }: Props) {
   const { data } = useApp();
   const [q, setQ] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const hits = useMemo(() => searchStations(data.index, q), [data.index, q]);
+  const hits = useMemo(() => searchStations(data.index, q, 30, center ?? undefined), [data.index, q, center]);
 
   useEffect(() => {
     if (open) input.current?.focus();

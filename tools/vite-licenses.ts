@@ -32,10 +32,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 `;
 
-/** 一覧の中の見出し（例: 「## qrcode-generator - 2.0.4 (MIT)」）の後ろに全文を入れる。見出しが無い・もう本文があるときは投げる */
+/** 一覧の中の見出し（例: 「## qrcode-generator - 2.0.4 (MIT)」）の後ろに全文を入れる。見出しが 1 つでない・もう本文があるときは投げる */
 export function addLicenseText(list: string, name: string, text: string): string {
+  // 同じ名前で版の違うものがあると項目が分かれる。片方だけに入れて済ませないよう、1 つのときだけ進める
+  const found = `\n${list}`.split(`\n## ${name} - `).length - 1;
+  if (found !== 1) throw new Error(`ライセンスの一覧に「## ${name}」が ${found} 個ある（1 個のはず）`);
   const start = `\n${list}`.indexOf(`\n## ${name} - `);
-  if (start < 0) throw new Error(`ライセンスの一覧に「## ${name}」が無い`);
   const headEnd = (list + "\n").indexOf("\n", start);
   const next = list.indexOf("\n## ", headEnd);
   const end = next < 0 ? list.length : next;

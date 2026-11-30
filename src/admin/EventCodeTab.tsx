@@ -1,5 +1,6 @@
 // 会場コード: QR コード、URL、コピー、画像で保存、作り直し。ログアウトもここに置く。
 import { useMemo, useState } from "react";
+import { QR_TRADEMARK } from "../../shared/attribution.ts";
 import { Button } from "../ui/Button.tsx";
 import { confirmDialog } from "../ui/Dialog.tsx";
 import { Panel } from "../ui/Panel.tsx";
@@ -94,6 +95,7 @@ export function EventCodeTab({ code, api, isBusy, action, onLogout, logoutBusy }
               QR コードを画像で保存
             </Button>
           </div>
+          <p className="text-weak">{QR_TRADEMARK}</p>
         </div>
       </Panel>
 

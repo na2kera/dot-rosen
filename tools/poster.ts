@@ -264,7 +264,7 @@ const steps: { color: number; head: string; lines: string[]; icon: (x: number, y
   {
     color: ORANGE,
     head: "よみとる",
-    lines: ["スマホで", "QRコードを", "よむ"],
+    lines: ["スマホで", "みぎの コードを", "よむ"],
     icon: (x, y) => art(PHONE, { "#": INK, w: WHITE, o: ORANGE }, x, y, 2),
   },
   {

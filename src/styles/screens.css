@@ -867,6 +867,15 @@
   padding: 0 var(--pad);
 }
 
+.route-page__source {
+  margin: var(--pad) var(--pad) 0;
+  overflow-wrap: anywhere;
+}
+
+.route-page__source a {
+  color: inherit;
+}
+
 .route-page__card .cardview__scroll {
   /* 縦はページごとスクロールし、横にはみ出すときだけカードの中で横にスクロールする */
   overflow-x: auto;

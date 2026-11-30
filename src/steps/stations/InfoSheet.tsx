@@ -1,5 +1,5 @@
 // 出典とつかいかた
-import { ATTRIBUTION_LINES, ATTRIBUTION_SOURCES } from "../../../shared/attribution.ts";
+import { ATTRIBUTION_LINES, ATTRIBUTION_SOURCES, LICENSES_PATH, QR_TRADEMARK } from "../../../shared/attribution.ts";
 import { Sheet } from "../../ui/Sheet.tsx";
 
 export function InfoSheet({ open, onClose }: { open: boolean; onClose(): void }) {
@@ -26,9 +26,19 @@ export function InfoSheet({ open, onClose }: { open: boolean; onClose(): void })
               <a href={s.url} target="_blank" rel="noreferrer">
                 {s.name}
               </a>
-              （{s.license}）
+              （
+              <a href={s.licenseUrl} target="_blank" rel="noreferrer">
+                {s.license}
+              </a>
+              ）
             </li>
           ))}
+          <li>{QR_TRADEMARK}</li>
+          <li>
+            <a href={LICENSES_PATH} target="_blank" rel="noreferrer">
+              使っているソフトウェアのライセンス
+            </a>
+          </li>
         </ul>
       </div>
     </Sheet>

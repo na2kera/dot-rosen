@@ -1,5 +1,6 @@
 // 路線のページ（/r/:id）。見るだけ。この端末が編集の鍵を持っていれば「編集する」「X で共有」「この路線を消す」も出す。
 import { useCallback, useEffect, useState } from "react";
+import { STATION_SOURCE } from "../../shared/attribution.ts";
 import { parseStations, STATIONS_PATH, type StationsFile } from "../../shared/geo/map-data.ts";
 import { parseRouteData, type RouteData } from "../../shared/route/index.ts";
 import { errorMessage, type ApiFailure } from "../api/client.ts";
@@ -183,6 +184,11 @@ function RouteView({ id, v, onDeleted }: { id: string; v: Loaded; onDeleted(): v
           </>
         )}
       </div>
+      <p className="route-page__source text-weak">
+        駅のデータ: <a href={STATION_SOURCE.url} target="_blank" rel="noreferrer">{STATION_SOURCE.name}</a>
+        （国土交通省）を加工して作成（
+        <a href={STATION_SOURCE.licenseUrl} target="_blank" rel="noreferrer">{STATION_SOURCE.license}</a>）
+      </p>
     </div>
   );
 }
